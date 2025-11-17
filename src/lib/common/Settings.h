@@ -54,6 +54,7 @@ public:
     inline static const auto Display = QStringLiteral("core/display");
     inline static const auto UseHooks = QStringLiteral("core/useHooks");
     inline static const auto Language = QStringLiteral("core/language");
+    inline static const auto ClipsyncEnabled = QStringLiteral("core/clipsyncEnabled");
   };
   struct Daemon
   {
@@ -183,6 +184,7 @@ private:
     , Settings::Core::Display
     , Settings::Core::UseHooks
     , Settings::Core::Language
+    , Settings::Core::ClipsyncEnabled
     , Settings::Daemon::Command
     , Settings::Daemon::Elevate
     , Settings::Daemon::LogFile
@@ -211,6 +213,7 @@ private:
       Settings::Gui::Autohide
     , Settings::Core::StartedBefore
     , Settings::Core::PreventSleep
+    , Settings::Core::ClipsyncEnabled
     , Settings::Server::ExternalConfig
     , Settings::Client::InvertScrollDirection
     , Settings::Log::ToFile

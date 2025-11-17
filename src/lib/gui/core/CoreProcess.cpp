@@ -15,6 +15,7 @@
 #endif
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QMutexLocker>
@@ -454,6 +455,15 @@ void CoreProcess::setProcessState(ProcessState state)
   );
   m_processState = state;
   Q_EMIT processStateChanged(state);
+
+  // Handle clipsync integration
+  if (Settings::value(Settings::Core::ClipsyncEnabled).toBool()) {
+    if (state == ProcessState::Started) {
+      runClipsyncCommand("start");
+    } else if (state == ProcessState::Stopped) {
+      runClipsyncCommand("stop");
+    }
+  }
 }
 
 void CoreProcess::checkLogLine(const QString &line)
@@ -558,6 +568,122 @@ void CoreProcess::retryDaemon()
 {
   if (m_daemonIpcClient->connectToServer()) {
     qInfo("successfully reconnected to daemon");
+  }
+}
+
+void CoreProcess::runClipsyncCommand(const QString &command)
+{
+  const QString logFile = QStringLiteral("/tmp/clipsync.log");
+  QFile log(logFile);
+
+  // Open log file in append mode
+  if (!log.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+    qWarning("failed to open clipsync log file: %s", qPrintable(logFile));
+  }
+
+  auto writeLog = [&log](const QString &message) {
+    if (log.isOpen()) {
+      const QString timestamp = QDateTime::currentDateTime().toString(Qt::ISODate);
+      const QString logMessage = QStringLiteral("[%1] %2\n").arg(timestamp, message);
+      log.write(logMessage.toUtf8());
+      log.flush();
+    }
+  };
+
+  // Build the argument list
+  QStringList args;
+  args << command;
+
+  // Add config file path if running start command
+  if (command == "start") {
+    const QString configPath = QStringLiteral("%1/.config/clipsync/clipsync.conf").arg(QDir::homePath());
+    args << configPath;
+    writeLog(QStringLiteral("Using config file: %1").arg(configPath));
+  }
+
+  const QString fullCommand = QStringLiteral("clipsync %1").arg(args.join(" "));
+  qInfo("running clipsync command: %s", qPrintable(fullCommand));
+  writeLog(QStringLiteral("=== Running %1 ===").arg(fullCommand));
+
+  QProcess clipsyncProcess;
+
+  // Set up process to merge stdout and stderr for easier debugging
+  clipsyncProcess.setProcessChannelMode(QProcess::MergedChannels);
+
+  writeLog(QStringLiteral("Starting process with args: %1").arg(args.join(", ")));
+
+  // For "start" command, run detached so it runs in the background
+  // For "stop" command, kill the remembered PID
+  if (command == "start") {
+    qint64 pid = 0;
+    const bool started = QProcess::startDetached("clipsync", args, QString(), &pid);
+
+    if (!started) {
+      const QString errorMsg = QStringLiteral("Failed to start clipsync in detached mode");
+      qWarning("clipsync start command failed to start");
+      writeLog(errorMsg);
+
+      // Check if clipsync is in PATH
+      QProcess checkProcess;
+      checkProcess.start("which", QStringList() << "clipsync");
+      checkProcess.waitForFinished(1000);
+      const QString whichOutput = checkProcess.readAllStandardOutput().trimmed();
+      if (whichOutput.isEmpty()) {
+        writeLog("clipsync not found in PATH");
+      } else {
+        writeLog(QStringLiteral("clipsync found at: %1").arg(whichOutput));
+      }
+
+      log.close();
+      return;
+    }
+
+    // Remember the PID so we can kill it later
+    m_clipsyncPid = pid;
+
+    writeLog(QStringLiteral("Process started successfully in background with PID: %1").arg(pid));
+    qInfo("clipsync start command launched in background with PID: %lld", pid);
+    writeLog("=== End clipsync command ===\n");
+    log.close();
+  } else if (command == "stop") {
+    // Kill the clipsync process using the remembered PID
+    if (m_clipsyncPid == 0) {
+      writeLog("No clipsync PID to kill (was not started or already stopped)");
+      qWarning("clipsync stop called but no PID remembered");
+      log.close();
+      return;
+    }
+
+    writeLog(QStringLiteral("Killing clipsync process with PID: %1").arg(m_clipsyncPid));
+    qInfo("killing clipsync process with PID: %lld", m_clipsyncPid);
+
+    // Use kill command to terminate the process
+    QProcess killProcess;
+    killProcess.start("kill", QStringList() << QString::number(m_clipsyncPid));
+
+    if (!killProcess.waitForFinished(2000)) {
+      writeLog("Kill command timed out");
+      qWarning("kill command for clipsync timed out");
+      killProcess.kill();
+      log.close();
+      return;
+    }
+
+    const int exitCode = killProcess.exitCode();
+    if (exitCode == 0) {
+      writeLog(QStringLiteral("Successfully killed clipsync process (PID: %1)").arg(m_clipsyncPid));
+      qInfo("successfully killed clipsync process (PID: %lld)", m_clipsyncPid);
+      m_clipsyncPid = 0; // Reset PID
+    } else {
+      const QString errorOutput = killProcess.readAllStandardError().trimmed();
+      writeLog(QStringLiteral("Failed to kill process (PID: %1): %2").arg(m_clipsyncPid).arg(errorOutput));
+      qWarning("failed to kill clipsync process (PID: %lld)", m_clipsyncPid);
+      // Still reset PID even if kill failed (process might already be dead)
+      m_clipsyncPid = 0;
+    }
+
+    writeLog("=== End clipsync command ===\n");
+    log.close();
   }
 }
 

@@ -122,6 +122,7 @@ private:
   void handleLogLines(const QString &text);
   QString correctedAddress(const QString &address) const;
   QString requestDaemonLogPath();
+  void runClipsyncCommand(const QString &command);
   static QString makeQuotedArgs(const QString &app, const QStringList &args);
   static QString processModeToString(const Settings::ProcessMode mode);
   static QString processStateToString(const CoreProcess::ProcessState state);
@@ -145,6 +146,7 @@ private:
   FileTail *m_daemonFileTail = nullptr;
   QProcess *m_process = nullptr;
   QString m_appPath;
+  qint64 m_clipsyncPid = 0;
 };
 
 } // namespace deskflow::gui
